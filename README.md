@@ -40,8 +40,8 @@ A production-ready Docker Compose setup for [Sonatype Nexus Repository Manager](
 ### 1. Clone the Repository
 
 ```bash
-git clone https://github.com/YOUR_USERNAME/NexusWithPosgresAndSSL.git
-cd NexusWithPosgresAndSSL
+git clone https://github.com/amirtq/nexus-compose-stack.git
+cd nexus-compose-stack
 ```
 
 ### 2. Configure Environment Variables
@@ -187,6 +187,141 @@ Then restart Docker and use:
 
 ```bash
 docker login your-nexus-host:5000
+```
+
+## Nginx Configuration for Repository Access
+
+The Nginx reverse proxy configuration is located at `nginx-configs/sites/nexus.conf`. This file controls how external requests are routed to Nexus repositories.
+
+### Current Configuration Overview
+
+The default configuration includes:
+
+```nginx
+# Upstream for Nexus UI (port 8081)
+upstream nexus_ui {
+    server nexus:8081;
+    keepalive 32;
+}
+
+# Upstream for Docker Registry (port 5000)
+upstream nexus_docker {
+    server nexus:5000;
+    keepalive 32;
+}
+```
+
+- **`nexus_ui`**: Routes traffic to the main Nexus web interface on port 8081
+- **`nexus_docker`**: Routes Docker V2 API requests to the dedicated Docker connector on port 5000
+
+### Existing Docker Registry Configuration
+
+The Docker registry is already exposed through a special `/v2/` location block:
+
+```nginx
+# Docker Registry (root /v2/)
+location /v2/ {
+    proxy_pass http://nexus_docker;
+    
+    proxy_http_version 1.1;
+    proxy_set_header Host              $host;
+    proxy_set_header X-Real-IP         $remote_addr;
+    proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    
+    proxy_request_buffering off;
+    proxy_buffering off;
+    
+    proxy_read_timeout 900;
+    proxy_send_timeout 900;
+    
+    chunked_transfer_encoding on;
+}
+```
+
+This enables Docker clients to push/pull images using `docker login localhost` and `docker push/pull localhost/image:tag`.
+
+### Accessing Other Repositories
+
+For other repository types (Maven, npm, PyPI, NuGet, Raw, etc.), Nexus serves them through the `/repository/` path on the main UI port. Since the default `/` location already proxies to `nexus_ui`, all repositories are accessible at:
+
+```
+https://localhost/repository/<repository-name>/
+```
+
+**Examples:**
+
+| Repository Type | Example URL |
+|----------------|-------------|
+| Maven | `https://localhost/repository/maven-central/` |
+| npm | `https://localhost/repository/npm-hosted/` |
+| PyPI | `https://localhost/repository/pypi-proxy/` |
+| NuGet | `https://localhost/repository/nuget-hosted/` |
+| Raw/Files | `https://localhost/repository/raw-hosted/` |
+| Apt | `https://localhost/repository/apt-hosted/` |
+
+### Configuring Package Managers
+
+#### Maven (`~/.m2/settings.xml`)
+
+```xml
+<settings>
+  <mirrors>
+    <mirror>
+      <id>nexus</id>
+      <mirrorOf>*</mirrorOf>
+      <url>https://localhost/repository/maven-public/</url>
+    </mirror>
+  </mirrors>
+</settings>
+```
+
+#### npm (`.npmrc`)
+
+```bash
+registry=https://localhost/repository/npm-group/
+//localhost/repository/npm-hosted/:_auth=<base64-encoded-credentials>
+```
+
+#### pip (`pip.conf` or `--index-url`)
+
+```bash
+pip install --index-url https://localhost/repository/pypi-proxy/simple/ package-name
+```
+
+#### NuGet
+
+```bash
+nuget sources add -name nexus -source https://localhost/repository/nuget-hosted/
+```
+
+### Adding Custom Location Blocks (Optional)
+
+If you need special routing or caching for specific repository types, you can add custom location blocks to `nginx-configs/sites/nexus.conf`:
+
+```nginx
+# Example: Custom location for npm with specific caching
+location /repository/npm-group/ {
+    proxy_pass http://nexus_ui;
+    
+    proxy_http_version 1.1;
+    proxy_set_header Host              $host;
+    proxy_set_header X-Real-IP         $remote_addr;
+    proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    
+    # Custom cache settings for npm packages
+    proxy_cache_valid 200 1d;
+    
+    proxy_read_timeout 900;
+    proxy_send_timeout 900;
+}
+```
+
+After modifying the configuration, restart Nginx:
+
+```bash
+docker-compose restart nginx
 ```
 
 ## Enabling Direct Port Access
