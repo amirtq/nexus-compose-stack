@@ -1,0 +1,74 @@
+services:
+  postgres:
+    image: mirrors.pardisco.co/postgres:16
+    container_name: nexus-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: pgadmin
+      POSTGRES_USER: pgadmin
+      POSTGRES_PASSWORD: Pos7Gr3sPassw0Rd   # set a strong password
+    volumes:
+      - ./postgres-data:/var/lib/postgresql/data
+      - ./postgres-configs/postgresql.conf:/etc/postgresql/postgresql.conf:ro
+    command: ["postgres", "-c", "config_file=/etc/postgresql/postgresql.conf"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pgadmin -d pgadmin"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+ #   ports: # optional
+ #     - "5432:5432"   
+    networks:
+      - nexus-net
+
+
+  nexus:
+    image: mirrors.pardisco.co/sonatype/nexus3:latest
+    container_name: nexus
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "7070:8081"
+      - "5000:5000" # it is for docker v2 api on docker hosted repositories, 
+                    #create a repository and set 'Repository Connectors' to 'Other Connectors' and port 5000 for HTTP (dont enable https)
+    volumes:
+      - ./nexus-configs/nexus.properties:/nexus-data/etc/nexus.properties:ro # custom properties of nexus server
+      - ./nexus-configs/nexus.secrets.json:/nexus-data/etc/nexus.secrets.json:ro # optional, for more secure setup of secrets encryption
+      - ./nexus-configs/nexus-jetty:/opt/sonatype/nexus/etc/jetty:ro # custom jetty configurations
+      - ./nexus-blob:/nexus-blob # to be used to create blob stores with file system
+    environment:
+      INSTALL4J_ADD_VM_PARAMS: "-Xms2g -Xmx4g"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8081/ >/dev/null 2>&1 || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 10
+    networks:
+      - nexus-net
+
+  nginx:
+    image: mirrors.pardisco.co/nginx:alpine
+    container_name: nexus-nginx
+    depends_on:
+      nexus:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx-configs/conf.d:/etc/nginx/conf.d:ro
+      - ./nginx-configs/sites:/etc/nginx/sites-enabled:ro
+      - ./nginx-configs/certs:/etc/nginx/certs:ro
+      - ./nginx-configs/html:/usr/share/nginx/html:ro
+    restart: unless-stopped
+    networks:
+      - nexus-net
+
+
+
+
+networks:
+  nexus-net:
+    driver: bridge
