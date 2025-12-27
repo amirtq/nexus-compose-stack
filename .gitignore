@@ -3,3 +3,5 @@ nexus/
 postgres-data/
 nexus-blob/
 nexus-data/
+nginx-configs/certs/server.crt
+nginx-configs/certs/server.key

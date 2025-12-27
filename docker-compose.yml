@@ -4,47 +4,53 @@ services:
     container_name: nexus-postgres
     restart: unless-stopped
     environment:
-      POSTGRES_DB: pgadmin
-      POSTGRES_USER: pgadmin
-      POSTGRES_PASSWORD: Pos7Gr3sPassw0Rd   # set a strong password
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     volumes:
       - ./postgres-data:/var/lib/postgresql/data
       - ./postgres-configs/postgresql.conf:/etc/postgresql/postgresql.conf:ro
     command: ["postgres", "-c", "config_file=/etc/postgresql/postgresql.conf"]
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U pgadmin -d pgadmin"]
+      test: ["CMD-SHELL", "pg_isready -U nexus -d nexus"]
       interval: 10s
       timeout: 5s
       retries: 10
- #   ports: # optional
- #     - "5432:5432"   
+    # ports: # optional
+    #   - "5432:5432"   
     networks:
       - nexus-net
 
 
   nexus:
     image: mirrors.pardisco.co/sonatype/nexus3:latest
-    container_name: nexus
+    container_name: nexus-repository
     restart: unless-stopped
     depends_on:
       postgres:
         condition: service_healthy
-    ports:
-      - "7070:8081"
-      - "5000:5000" # it is for docker v2 api on docker hosted repositories, 
-                    #create a repository and set 'Repository Connectors' to 'Other Connectors' and port 5000 for HTTP (dont enable https)
+    # ports:
+    #   - "8081:8081"
+    #   - "5000:5000" # it is for docker v2 api on docker hosted repositories, 
+    #                 #create a repository and set 'Repository Connectors' to 'Other Connectors' and port 5000 for HTTP (dont enable https)
     volumes:
+      - ./nexus-data:/nexus-data # persistent nexus data (must be first)
       - ./nexus-configs/nexus.properties:/nexus-data/etc/nexus.properties:ro # custom properties of nexus server
       - ./nexus-configs/nexus.secrets.json:/nexus-data/etc/nexus.secrets.json:ro # optional, for more secure setup of secrets encryption
+      - ./nexus-configs/keystore.jks:/nexus-data/etc/ssl/keystore.jks:ro # SSL keystore for HTTPS
       - ./nexus-configs/nexus-jetty:/opt/sonatype/nexus/etc/jetty:ro # custom jetty configurations
       - ./nexus-blob:/nexus-blob # to be used to create blob stores with file system
     environment:
-      INSTALL4J_ADD_VM_PARAMS: "-Xms2g -Xmx4g"
+      INSTALL4J_ADD_VM_PARAMS: "${NEXUS_JVM_PARAMS}"
+      NEXUS_DATASTORE_NEXUS_JDBCURL: jdbc:postgresql://nexus-postgres:5432/${POSTGRES_DB}?sslmode=disable
+      NEXUS_DATASTORE_NEXUS_USERNAME: ${POSTGRES_USER}
+      NEXUS_DATASTORE_NEXUS_PASSWORD: ${POSTGRES_PASSWORD}
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://localhost:8081/ >/dev/null 2>&1 || exit 1"]
-      interval: 30s
+      test: ["CMD-SHELL", "curl -f http://localhost:8081/service/rest/v1/status || exit 1"]
+      interval: 15s
       timeout: 10s
-      retries: 10
+      retries: 20
+      start_period: 120s
     networks:
       - nexus-net
 
@@ -60,8 +66,11 @@ services:
     volumes:
       - ./nginx-configs/conf.d:/etc/nginx/conf.d:ro
       - ./nginx-configs/sites:/etc/nginx/sites-enabled:ro
-      - ./nginx-configs/certs:/etc/nginx/certs:ro
+      - ./nginx-configs/certs:/etc/nginx/certs:rw
       - ./nginx-configs/html:/usr/share/nginx/html:ro
+      - ./nginx-configs/docker-entrypoint.sh:/custom-entrypoint.sh:ro
+    entrypoint: ["/bin/sh", "/custom-entrypoint.sh"]
+    command: ["nginx", "-g", "daemon off;"]
     restart: unless-stopped
     networks:
       - nexus-net
